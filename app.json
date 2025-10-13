@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "Music App",
+    "slug": "musicappv2",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/logo_music.jpg",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.jpg",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "59dd7a2c-6324-4649-b631-62607da281f1"
+      }
+    },
+    "owner": "dangnghia"
+  }
+}
