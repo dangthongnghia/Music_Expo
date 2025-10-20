@@ -2,13 +2,13 @@
   "expo": {
     "name": "Music App",
     "slug": "musicappv2",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
-    "icon": "./assets/logo_music.jpg",
+    "icon": "./assets/logo_music.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
+    "newArchEnabled": false,
     "splash": {
-      "image": "./assets/splash-icon.jpg",
+      "image": "./assets/splash_icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#ffffff"
     },
@@ -17,10 +17,11 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
+        "foregroundImage": "./assets/logo_music.png",
         "backgroundColor": "#ffffff"
       },
-      "edgeToEdgeEnabled": true
+      "edgeToEdgeEnabled": true,
+      "package": "com.dangnghia.musicappv2"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -30,6 +31,16 @@
         "projectId": "59dd7a2c-6324-4649-b631-62607da281f1"
       }
     },
-    "owner": "dangnghia"
+    "owner": "dangnghia",
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "kotlinVersion": "2.0.0"
+          }
+        }
+      ]
+    ]
   }
 }

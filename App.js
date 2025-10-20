@@ -13,20 +13,55 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useSearchTracks } from './services/queryService';
 import TrackCard from './components/TrackCard';
-import { searchTracks } from './services/musicService';
+import SearchHistory from './components/SearchHistory';
+import PlaylistsView from './components/PlaylistsView';
+import CreatePlaylistModal from './components/CreatePlaylistModal';
+import AddToPlaylistModal from './components/AddToPlaylistModal';
+import PlaylistDetailModal from './components/PlaylistDetailModal';
+import PlayerControls from './components/PlayerControls';
+
 import { getFavorites, saveFavorite, removeFavorite } from './services/favoritesService';
+import { 
+  getSearchHistory, 
+  addSearchTerm, 
+  removeSearchTerm, 
+  clearSearchHistory 
+} from './services/searchHistoryService';
+import {
+  getPlaylists,
+  createPlaylist,
+  updatePlaylist,
+  deletePlaylist,
+  addTrackToPlaylist,
+  removeTrackFromPlaylist,
+} from './services/playlistService';
 import { triggerHaptic } from './utils/haptics';
 import { AudioProvider } from './contexts/AudioContext';
+import { ThemeProvider, useTheme } from './contexts/ThemeContext';
+import ThemeToggle from './components/ThemeToggle';
 
 function AppContent() {
-  const [view, setView] = useState('search'); // 'search' | 'favorites'
+  const { theme, isDark } = useTheme();
+  const [view, setView] = useState('search'); // 'search' | 'favorites' | 'playlists' | 'settings'
   const [query, setQuery] = useState('');
-  const [tracks, setTracks] = useState([]);
+  const [searchTerm, setSearchTerm] = useState('');
   const [favorites, setFavorites] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [searchHistory, setSearchHistory] = useState([]);
+  const [playlists, setPlaylists] = useState([]);
   const [selectedGenre, setSelectedGenre] = useState('all');
+  const [showHistory, setShowHistory] = useState(false);
+  
+  // Playlist modals
+  const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
+  const [showAddToPlaylist, setShowAddToPlaylist] = useState(false);
+  const [showPlaylistDetail, setShowPlaylistDetail] = useState(false);
+  const [selectedTrack, setSelectedTrack] = useState(null);
+  const [selectedPlaylist, setSelectedPlaylist] = useState(null);
+
+  const { data: tracks, isLoading, error } = useSearchTracks(searchTerm);
 
   const genres = [
     { id: 'all', label: 'All', query: 'top songs 2024' },
@@ -39,7 +74,9 @@ function AppContent() {
 
   useEffect(() => {
     loadFavorites();
-    handleSearch(genres[0].query);
+    loadSearchHistory();
+    loadPlaylists();
+    setSearchTerm(genres[0].query);
   }, []);
 
   const loadFavorites = async () => {
@@ -47,27 +84,51 @@ function AppContent() {
     setFavorites(favs);
   };
 
-  const handleSearch = async (q = null) => {
+  const loadSearchHistory = async () => {
+    const history = await getSearchHistory();
+    setSearchHistory(history);
+  };
+
+  const loadPlaylists = async () => {
+    const lists = await getPlaylists();
+    setPlaylists(lists);
+  };
+
+  const handleSearch = async (q = null, saveToHistory = false) => {
     const term = q !== null ? q : query;
     if (!term || !term.trim()) return;
-    setLoading(true);
-    setError('');
-    try {
-      const results = await searchTracks(term);
-      setTracks(results);
-    } catch (err) {
-      setError(err.message || 'Failed to search tracks');
-      setTracks([]);
-    } finally {
-      setLoading(false);
+    
+    setShowHistory(false);
+    setSearchTerm(term);
+      
+    // Save to search history if it's a user search (not genre)
+    if (saveToHistory && q === null) {
+      const updatedHistory = await addSearchTerm(term);
+      setSearchHistory(updatedHistory);
     }
+  };
+
+  const handleSearchFromHistory = async (term) => {
+    setQuery(term);
+    setSelectedGenre('all');
+    setSearchTerm(term);
+  };
+
+  const handleRemoveHistoryTerm = async (term) => {
+    const updated = await removeSearchTerm(term);
+    setSearchHistory(updated);
+  };
+
+  const handleClearHistory = async () => {
+    const updated = await clearSearchHistory();
+    setSearchHistory(updated);
   };
 
   const handleGenreSelect = (genre) => {
     triggerHaptic('light');
     setSelectedGenre(genre.id);
     setQuery('');
-    handleSearch(genre.query);
+    setSearchTerm(genre.query);
   };
 
   const handleViewChange = (newView) => {
@@ -88,6 +149,70 @@ function AppContent() {
 
   const isFavorited = (trackId) => favorites.some(f => f.trackId === trackId);
 
+  // Playlist handlers
+  const handleCreatePlaylist = async (name, description) => {
+    const updated = await createPlaylist(name, description);
+    setPlaylists(updated);
+    triggerHaptic('success');
+  };
+
+  const handleDeletePlaylist = async (playlistId) => {
+    const updated = await deletePlaylist(playlistId);
+    setPlaylists(updated);
+    triggerHaptic('success');
+  };
+
+  const handleEditPlaylist = async (playlist) => {
+    setSelectedPlaylist(playlist);
+    setShowCreatePlaylist(true);
+  };
+
+  const handleSelectPlaylist = (playlist) => {
+    setSelectedPlaylist(playlist);
+    setShowPlaylistDetail(true);
+  };
+
+  const handleAddToPlaylist = (track) => {
+    setSelectedTrack(track);
+    setShowAddToPlaylist(true);
+  };
+
+  const handleAddTrackToPlaylists = async (track, playlistIds) => {
+    // Get current playlists with this track
+    const currentPlaylists = playlists
+      .filter(p => p.tracks.some(t => t.trackId === track.trackId))
+      .map(p => p.id);
+
+    // Add to new playlists
+    const toAdd = playlistIds.filter(id => !currentPlaylists.includes(id));
+    for (const id of toAdd) {
+      await addTrackToPlaylist(id, track);
+    }
+
+    // Remove from deselected playlists
+    const toRemove = currentPlaylists.filter(id => !playlistIds.includes(id));
+    for (const id of toRemove) {
+      await removeTrackFromPlaylist(id, track.trackId);
+    }
+
+    await loadPlaylists();
+    triggerHaptic('success');
+  };
+
+  const handleRemoveTrackFromPlaylist = async (playlistId, trackId) => {
+    await removeTrackFromPlaylist(playlistId, trackId);
+    await loadPlaylists();
+    
+    // Update selected playlist if viewing detail
+    if (selectedPlaylist && selectedPlaylist.id === playlistId) {
+      const updated = await getPlaylists();
+      const playlist = updated.find(p => p.id === playlistId);
+      setSelectedPlaylist(playlist);
+    }
+    
+    triggerHaptic('success');
+  };
+
   // Render genre pills
   const renderGenrePills = () => (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.genreScroll}>
@@ -95,9 +220,17 @@ function AppContent() {
         <TouchableOpacity
           key={g.id}
           onPress={() => handleGenreSelect(g)}
-          style={[styles.genrePill, selectedGenre === g.id && styles.genrePillActive]}
+          style={[
+            styles.genrePill, 
+            { backgroundColor: theme.backgroundTertiary, borderColor: theme.border },
+            selectedGenre === g.id && [styles.genrePillActive, { backgroundColor: theme.primary, borderColor: theme.primary }]
+          ]}
         >
-          <Text style={[styles.genreText, selectedGenre === g.id && styles.genreTextActive]}>{g.label}</Text>
+          <Text style={[
+            styles.genreText, 
+            { color: theme.textSecondary },
+            selectedGenre === g.id && [styles.genreTextActive, { color: '#fff' }]
+          ]}>{g.label}</Text>
         </TouchableOpacity>
       ))}
     </ScrollView>
@@ -107,134 +240,214 @@ function AppContent() {
   const renderSearchHeader = () => (
     <View>
       {renderGenrePills()}
-      {loading && <ActivityIndicator color="#4facfe" size="large" style={{ marginTop: 30 }} />}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      
+      {/* Search History */}
+      {showHistory && searchHistory.length > 0 && (
+        <SearchHistory
+          history={searchHistory}
+          onSelectTerm={handleSearchFromHistory}
+          onRemoveTerm={handleRemoveHistoryTerm}
+          onClearAll={handleClearHistory}
+        />
+      )}
+      
+      {isLoading && <ActivityIndicator color={theme.primary} size="large" style={{ marginTop: 30 }} />}
+      {error ? <Text style={[styles.error, { color: theme.error }]}>{error.message}</Text> : null}
     </View>
   );
 
   // Empty component for search
   const renderEmptySearch = () => {
-    if (loading) return null;
-    return <Text style={styles.emptyText}>No tracks found. Try another query.</Text>;
+    if (isLoading) return null;
+    return <Text style={[styles.emptyText, { color: theme.textSecondary }]}>No tracks found. Try another query.</Text>;
   };
 
   // Empty component for favorites
   const renderEmptyFavorites = () => (
-    <Text style={styles.emptyText}>No favorites yet. Add some tracks!</Text>
+    <Text style={[styles.emptyText, { color: theme.textSecondary }]}>No favorites yet. Add some tracks!</Text>
   );
 
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]} edges={['top']}>
         <StatusBar
-          barStyle={Platform.OS === 'ios' ? 'dark-content' : 'light-content'}
-          backgroundColor={Platform.OS === 'android' ? '#4facfe' : '#fff'}
+          barStyle={isDark ? 'light-content' : 'dark-content'}
+          backgroundColor={isDark ? theme.background : (Platform.OS === 'android' ? theme.primary : theme.background)}
         />
 
-      {/* Platform-specific Header */}
-      {Platform.OS === 'android' ? (
-        <View style={styles.androidHeader}>
-          <Text style={styles.androidTitle}>🎵 Music Finder</Text>
-          <View style={styles.androidSearchRow}>
-            <Ionicons name="search" size={20} color="#999" style={{ marginRight: 10 }} />
-            <TextInput
-              style={styles.androidSearchInput}
-              placeholder="Search artist or track"
-              placeholderTextColor="#bbb"
-              value={query}
-              onChangeText={setQuery}
-              onSubmitEditing={() => handleSearch()}
-            />
-            {query.length > 0 && (
-              <TouchableOpacity onPress={() => setQuery('')}>
-                <Ionicons name="close-circle" size={20} color="#ccc" />
-              </TouchableOpacity>
-            )}
-          </View>
+      {/* Unified Header */}
+      <View style={[styles.header, { backgroundColor: theme.background }]}>
+        <Text style={[styles.headerTitle, { color: theme.text }]}>Music Finder</Text>
+        <View style={[styles.searchRow, { backgroundColor: theme.card }]}>
+          <Ionicons name="search" size={22} color={theme.textSecondary} style={{ marginLeft: 12 }} />
+          <TextInput
+            style={[styles.searchInput, { color: theme.text }]}
+            placeholder="Search for artists, tracks, and more"
+            placeholderTextColor={theme.placeholder}
+            value={query}
+            onChangeText={setQuery}
+            onFocus={() => setShowHistory(true)}
+            onBlur={() => setTimeout(() => setShowHistory(false), 200)}
+            onSubmitEditing={() => handleSearch(null, true)}
+          />
+          {query.length > 0 && (
+            <TouchableOpacity onPress={() => setQuery('')} style={{ padding: 8 }}>
+              <Ionicons name="close-circle" size={20} color={theme.textTertiary} />
+            </TouchableOpacity>
+          )}
         </View>
-      ) : (
-        <View style={styles.iosHeader}>
-          <Text style={styles.iosTitle}>Music Finder</Text>
-          <View style={styles.iosSearchRow}>
-            <Ionicons name="search-outline" size={18} color="#999" />
-            <TextInput
-              style={styles.iosSearchInput}
-              placeholder="Search artist or track"
-              placeholderTextColor="#999"
-              value={query}
-              onChangeText={setQuery}
-              onSubmitEditing={() => handleSearch()}
-            />
-            {query.length > 0 && (
-              <TouchableOpacity onPress={() => setQuery('')}>
-                <Ionicons name="close-circle" size={18} color="#aaa" />
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-      )}
+      </View>
 
-      <View style={styles.tabs}>
-        <TouchableOpacity onPress={() => handleViewChange('search')} style={[styles.tab, view === 'search' && styles.tabActive]}>
+      <View style={[styles.tabs, { backgroundColor: theme.backgroundSecondary, borderBottomColor: theme.border }]}>
+        <TouchableOpacity onPress={() => handleViewChange('search')} style={[styles.tab, view === 'search' && [styles.tabActive, { borderBottomColor: theme.primary }]]}>
           <Ionicons 
             name={Platform.OS === 'ios' ? 'search' : 'search'} 
             size={20} 
-            color={view === 'search' ? (Platform.OS === 'ios' ? '#007AFF' : '#4facfe') : '#999'} 
+            color={view === 'search' ? theme.primary : theme.tabInactive} 
           />
-          <Text style={[styles.tabText, view === 'search' && styles.tabTextActive]}>Search</Text>
+          <Text style={[styles.tabText, { color: theme.tabInactive }, view === 'search' && { color: theme.tabActive }]}>Search</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => handleViewChange('favorites')} style={[styles.tab, view === 'favorites' && styles.tabActive]}>
+        <TouchableOpacity onPress={() => handleViewChange('favorites')} style={[styles.tab, view === 'favorites' && [styles.tabActive, { borderBottomColor: theme.primary }]]}>
           <Ionicons 
             name={Platform.OS === 'ios' ? 'heart' : 'heart'} 
             size={20} 
-            color={view === 'favorites' ? (Platform.OS === 'ios' ? '#007AFF' : '#4facfe') : '#999'} 
+            color={view === 'favorites' ? theme.primary : theme.tabInactive} 
           />
-          <Text style={[styles.tabText, view === 'favorites' && styles.tabTextActive]}>Favorites ({favorites.length})</Text>
+          <Text style={[styles.tabText, { color: theme.tabInactive }, view === 'favorites' && { color: theme.tabActive }]}>Favorites ({favorites.length})</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => handleViewChange('playlists')} style={[styles.tab, view === 'playlists' && [styles.tabActive, { borderBottomColor: theme.primary }]]}>
+          <Ionicons 
+            name={Platform.OS === 'ios' ? 'albums' : 'albums'} 
+            size={20} 
+            color={view === 'playlists' ? theme.primary : theme.tabInactive} 
+          />
+          <Text style={[styles.tabText, { color: theme.tabInactive }, view === 'playlists' && { color: theme.tabActive }]}>Playlists ({playlists.length})</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => handleViewChange('settings')} style={[styles.tab, view === 'settings' && [styles.tabActive, { borderBottomColor: theme.primary }]]}>
+          <Ionicons 
+            name={Platform.OS === 'ios' ? 'settings' : 'settings'} 
+            size={20} 
+            color={view === 'settings' ? theme.primary : theme.tabInactive} 
+          />
+          <Text style={[styles.tabText, { color: theme.tabInactive }, view === 'settings' && { color: theme.tabActive }]}>Settings</Text>
         </TouchableOpacity>
       </View>
 
         {view === 'search' ? (
           <FlatList
-            data={tracks}
+            data={tracks || []}
             keyExtractor={(item, idx) => item.trackId ? String(item.trackId) : String(idx)}
             ListHeaderComponent={renderSearchHeader}
             ListEmptyComponent={renderEmptySearch}
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <TrackCard 
                 track={item} 
                 isFav={isFavorited(item.trackId)} 
                 onToggleFavorite={toggleFavorite}
+                onAddToPlaylist={handleAddToPlaylist}
+                playlist={tracks || []}
+                trackIndex={index}
               />
             )}
             ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
             contentContainerStyle={styles.body}
           />
-        ) : (
+        ) : view === 'favorites' ? (
           <FlatList
             data={favorites}
             keyExtractor={(item, idx) => item.trackId ? String(item.trackId) : String(idx)}
             ListEmptyComponent={renderEmptyFavorites}
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <TrackCard 
                 track={item} 
                 isFav={true} 
                 onToggleFavorite={toggleFavorite}
+                onAddToPlaylist={handleAddToPlaylist}
+                playlist={favorites}
+                trackIndex={index}
               />
             )}
             ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
             contentContainerStyle={styles.body}
           />
+        ) : view === 'playlists' ? (
+          <PlaylistsView
+            playlists={playlists}
+            onCreatePlaylist={() => setShowCreatePlaylist(true)}
+            onSelectPlaylist={handleSelectPlaylist}
+            onDeletePlaylist={handleDeletePlaylist}
+            onEditPlaylist={handleEditPlaylist}
+            favorites={favorites}
+            onToggleFavorite={toggleFavorite}
+            onAddToPlaylist={handleAddToPlaylist}
+          />
+        ) : (
+          <ScrollView contentContainerStyle={styles.body}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>⚙️ Settings</Text>
+            <ThemeToggle />
+            <View style={[styles.infoCard, { backgroundColor: theme.card }]}>
+              <Text style={[styles.infoText, { color: theme.textSecondary }]}>
+                🎵 Music Finder App{'\n'}
+                Version 1.0.0{'\n\n'}
+                Features:{'\n'}
+                • Search iTunes music catalog{'\n'}
+                • Save favorites{'\n'}
+                • Create playlists{'\n'}
+                • Shuffle & repeat modes{'\n'}
+                • Share tracks{'\n'}
+                • Dark mode theme
+              </Text>
+            </View>
+          </ScrollView>
         )}
       </SafeAreaView>
+
+      {/* Player Controls */}
+      <PlayerControls />
+
+      {/* Playlist Modals */}
+      <CreatePlaylistModal
+        visible={showCreatePlaylist}
+        onClose={() => setShowCreatePlaylist(false)}
+        onCreatePlaylist={handleCreatePlaylist}
+      />
+
+      <AddToPlaylistModal
+        visible={showAddToPlaylist}
+        onClose={() => setShowAddToPlaylist(false)}
+        track={selectedTrack}
+        playlists={playlists}
+        onAddToPlaylist={handleAddTrackToPlaylists}
+        onCreateNew={() => {
+          setShowAddToPlaylist(false);
+          setShowCreatePlaylist(true);
+        }}
+      />
+
+      <PlaylistDetailModal
+        visible={showPlaylistDetail}
+        onClose={() => setShowPlaylistDetail(false)}
+        playlist={selectedPlaylist}
+        onRemoveTrack={handleRemoveTrackFromPlaylist}
+        favorites={favorites}
+        onToggleFavorite={toggleFavorite}
+        onAddToPlaylist={handleAddToPlaylist}
+      />
     </SafeAreaProvider>
   );
 }
 
+const queryClient = new QueryClient();
+
 export default function App() {
   return (
-    <AudioProvider>
-      <AppContent />
-    </AudioProvider>
+    <ThemeProvider>
+      <AudioProvider>
+        <QueryClientProvider client={queryClient}>
+          <AppContent />
+        </QueryClientProvider>
+      </AudioProvider>
+    </ThemeProvider>
   );
 }
 
@@ -242,179 +455,120 @@ const styles = StyleSheet.create({
   // === Common Styles ===
   container: {
     flex: 1,
-    backgroundColor: Platform.OS === 'ios' ? '#f2f2f7' : '#fafafa',
   },
   body: {
-    padding: Platform.OS === 'ios' ? 16 : 20,
+    padding: 16,
     paddingBottom: 40,
   },
   error: {
-    color: '#ff4d4f',
     textAlign: 'center',
     marginTop: 20,
-    fontSize: Platform.OS === 'ios' ? 15 : 14,
+    fontSize: 15,
   },
   emptyText: {
     textAlign: 'center',
-    color: '#666',
     marginTop: 40,
-    fontSize: Platform.OS === 'ios' ? 16 : 15,
+    fontSize: 16,
   },
 
-  // === Android Header (Material Design) ===
-  androidHeader: {
-    backgroundColor: '#4facfe',
-    paddingTop: StatusBar.currentHeight ? StatusBar.currentHeight + 16 : 40,
-    paddingBottom: 20,
+  // === New Unified Header ===
+  header: {
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight + 16 : 60,
+    paddingBottom: 16,
     paddingHorizontal: 20,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
-    elevation: 8,
   },
-  androidTitle: {
-    color: '#fff',
-    fontSize: 28,
-    fontWeight: '800',
+  headerTitle: {
+    fontSize: 32,
+    fontWeight: 'bold',
     marginBottom: 16,
-    letterSpacing: 0.5,
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif-black',
   },
-  androidSearchRow: {
+  searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    height: 52,
-    elevation: 4,
+    borderRadius: 12,
+    paddingRight: 8,
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
   },
-  androidSearchInput: {
+  searchInput: {
     flex: 1,
     fontSize: 16,
-    color: '#333',
-    paddingVertical: 4,
-  },
-
-  // === iOS Header (Flat Design) ===
-  iosHeader: {
-    backgroundColor: '#fff',
-    paddingTop: 50,
-    paddingBottom: 12,
-    paddingHorizontal: 20,
-    borderBottomWidth: 0.5,
-    borderBottomColor: '#d1d1d6',
-  },
-  iosTitle: {
-    fontSize: 34,
-    fontWeight: '700',
-    color: '#000',
-    letterSpacing: -0.5,
-    marginBottom: 12,
-  },
-  iosSearchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#f2f2f7',
-    borderRadius: 12,
+    paddingVertical: 14,
     paddingHorizontal: 12,
-    height: 40,
-  },
-  iosSearchInput: {
-    flex: 1,
-    paddingLeft: 10,
-    color: '#000',
-    fontSize: 17,
-    letterSpacing: -0.3,
+    fontFamily: Platform.OS === 'ios' ? 'System' : 'sans-serif',
   },
 
-  // === Tabs (Platform-specific) ===
+  // === Tabs ===
   tabs: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
-    ...Platform.select({
-      ios: {
-        borderBottomWidth: 0.5,
-        borderBottomColor: '#d1d1d6',
-      },
-      android: {
-        elevation: 2,
-        borderBottomWidth: 1,
-        borderBottomColor: '#e0e0e0',
-      },
-    }),
+    justifyContent: 'space-around',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
   },
   tab: {
-    flex: 1,
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
-    gap: 8,
+    padding: 8,
+    borderRadius: 12,
+    minWidth: 80,
   },
   tabActive: {
-    ...Platform.select({
-      ios: {
-        borderBottomWidth: 2,
-        borderBottomColor: '#007AFF',
-      },
-      android: {
-        borderBottomWidth: 3,
-        borderBottomColor: '#4facfe',
-      },
-    }),
+    transform: [{ scale: 1.1 }],
   },
   tabText: {
-    fontSize: Platform.OS === 'ios' ? 13 : 14,
-    color: '#999',
-    fontWeight: Platform.OS === 'ios' ? '500' : '600',
-    letterSpacing: Platform.OS === 'ios' ? -0.2 : 0,
-  },
-  tabTextActive: {
-    color: Platform.OS === 'ios' ? '#007AFF' : '#4facfe',
+    fontSize: 12,
+    marginTop: 4,
     fontWeight: '600',
   },
 
-  // === Genre Pills (Platform-specific) ===
+  // === Genre Pills ===
   genreScroll: {
-    marginBottom: 16,
-    marginTop: 4,
+    paddingHorizontal: 20,
+    marginBottom: 20,
+    marginTop: 8,
   },
   genrePill: {
-    paddingVertical: Platform.OS === 'ios' ? 10 : 9,
-    paddingHorizontal: Platform.OS === 'ios' ? 18 : 16,
-    borderRadius: Platform.OS === 'ios' ? 18 : 20,
-    marginRight: 10,
-    ...Platform.select({
-      ios: {
-        backgroundColor: '#f2f2f7',
-        borderWidth: 1,
-        borderColor: '#e5e5ea',
-      },
-      android: {
-        backgroundColor: '#f0f0f0',
-        elevation: 1,
-      },
-    }),
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 24,
+    marginRight: 12,
+    borderWidth: 1.5,
   },
   genrePillActive: {
-    ...Platform.select({
-      ios: {
-        backgroundColor: '#007AFF',
-        borderColor: '#007AFF',
-      },
-      android: {
-        backgroundColor: '#4facfe',
-        elevation: 3,
-      },
-    }),
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
   },
   genreText: {
-    fontSize: Platform.OS === 'ios' ? 15 : 13,
-    color: '#666',
-    fontWeight: Platform.OS === 'ios' ? '500' : '600',
-    letterSpacing: Platform.OS === 'ios' ? -0.2 : 0,
+    fontSize: 15,
+    fontWeight: '700',
   },
-  genreTextActive: {
-    color: '#fff',
-    fontWeight: '600',
+  genreTextActive: {},
+
+
+  // === Settings ===
+  sectionTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 20,
+  },
+  infoCard: {
+    padding: 20,
+    borderRadius: 12,
+    marginTop: 12,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+  },
+  infoText: {
+    fontSize: 15,
+    lineHeight: 24,
   },
 });

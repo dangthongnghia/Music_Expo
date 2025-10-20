@@ -5,13 +5,14 @@ const BASE_URL = 'https://itunes.apple.com/search';
 
 export const searchTracks = async (term, limit = 25) => {
   if (!term || term.trim() === '') return [];
-  const url = `${BASE_URL}?term=${encodeURIComponent(term)}&entity=song&limit=${limit}`;
+  const url = `${BASE_URL}?term=${encodeURIComponent(term)}&media=music&entity=song&limit=${limit}`;
 
   const res = await fetch(url);
   if (!res.ok) throw new Error(`iTunes API error ${res.status}`);
   const data = await res.json();
-  // data.results is an array of track objects; return as-is
-  return Array.isArray(data.results) ? data.results : [];
+  
+  // Return iTunes API format directly (all fields available)
+  return data.results || [];
 };
 
-export default { searchTracks };
+

@@ -9,10 +9,13 @@ import {
   ScrollView,
   Platform,
   Linking,
+  Share,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { triggerHaptic } from '../utils/haptics';
 
-const TrackDetailModal = ({ visible, track, onClose }) => {
+const TrackDetailModal = ({ visible, track, onClose, onAddToPlaylist }) => {
   if (!track) return null;
 
   const {
@@ -61,6 +64,38 @@ const TrackDetailModal = ({ visible, track, onClose }) => {
     }
   };
 
+  const handleShare = async () => {
+    triggerHaptic('light');
+    
+    try {
+      const message = `🎵 ${trackName || 'Unknown Track'}
+🎤 Artist: ${artistName || 'Unknown Artist'}
+💿 Album: ${collectionName || 'N/A'}
+🎼 Genre: ${primaryGenreName || 'N/A'}
+${trackViewUrl ? `\n🔗 Listen on iTunes: ${trackViewUrl}` : ''}`;
+
+      const result = await Share.share({
+        message: message,
+        title: `Share: ${trackName}`,
+      });
+
+      if (result.action === Share.sharedAction) {
+        triggerHaptic('success');
+        if (result.activityType) {
+          // Shared with activity type
+          console.log('Shared via:', result.activityType);
+        }
+      } else if (result.action === Share.dismissedAction) {
+        // Dismissed
+        console.log('Share dismissed');
+      }
+    } catch (error) {
+      triggerHaptic('error');
+      Alert.alert('Error', 'Unable to share this track');
+      console.error('Share error:', error);
+    }
+  };
+
   return (
     <Modal
       visible={visible}
@@ -106,13 +141,35 @@ const TrackDetailModal = ({ visible, track, onClose }) => {
 
           {/* Action Buttons */}
           <View style={styles.actionsSection}>
-            {trackViewUrl ? (
+            {/* Share Button - Primary */}
+            <TouchableOpacity 
+              style={styles.actionBtn} 
+              onPress={handleShare}
+            >
+              <Ionicons name="share-social" size={24} color="#fff" />
+              <Text style={styles.actionBtnText}>Share Track</Text>
+            </TouchableOpacity>
+
+            {onAddToPlaylist ? (
               <TouchableOpacity 
                 style={styles.actionBtn} 
+                onPress={() => {
+                  onClose();
+                  onAddToPlaylist(track);
+                }}
+              >
+                <Ionicons name="add-circle" size={24} color="#fff" />
+                <Text style={styles.actionBtnText}>Add to Playlist</Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {trackViewUrl ? (
+              <TouchableOpacity 
+                style={[styles.actionBtn, styles.actionBtnSecondary]} 
                 onPress={() => openLink(trackViewUrl)}
               >
-                <Ionicons name="play-circle" size={24} color="#fff" />
-                <Text style={styles.actionBtnText}>View on iTunes</Text>
+                <Ionicons name="play-circle" size={24} color={Platform.OS === 'ios' ? '#007AFF' : '#4facfe'} />
+                <Text style={[styles.actionBtnText, styles.actionBtnTextSecondary]}>View on iTunes</Text>
               </TouchableOpacity>
             ) : null}
             
